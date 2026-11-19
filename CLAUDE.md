@@ -21,6 +21,7 @@ python ml/train.py               # supervised fine-tuning (with embargo); best c
 python ml/train.py --promote     # same, then back up and replace weights/orca_transformer.pth
 python ml/backtest_historical.py [--weights PATH] [--pool-liquidity L] [--volume-multiplier M]  # out-of-sample backtest -> backtest_results.csv
 python ml/live_predict.py        # ZeroMQ inference server
+python ml/forward_test.py        # forward test on pool snapshots with measured volume/liquidity (read-only)
 python ml/dataset.py             # feature / dataset integrity check
 python tests/test_feature_parity.py # feature parity, splits, quantile ordering, live handler errors, CLMM math, loss
 ```
@@ -36,6 +37,7 @@ Layout: `ml/` model, training, backtest and live server code (flat imports insid
 - `ml/pretrain.py`, `ml/train.py`: MAE pre-training, quantile fine-tuning
 - `ml/backtest_historical.py`: CLMM simulator with fees and friction
 - `ml/live_predict.py`: ZeroMQ REP server and regime dispatch
+- `ml/forward_test.py`: read-only forward test on the snapshot period: model decisions on fresh Bybit candles (live feature path), fees from MEASURED pool volume and active liquidity (snapshots) instead of Bybit x multiplier; same CLMM/fee/cost code as the backtest. Prints fees / IL / price-move / costs per strategy. Rerun as snapshots accumulate (`--since`, `--weights`)
 - `collect_pool_snapshots.py`: read-only hourly snapshot of the on-chain pool (liquidity profile, fee growth) -> `data/pool_snapshots.csv`; scheduled hourly by a macOS LaunchAgent (template: `launchd/orca_pool_snapshots.plist.example`). Goal: replace the backtest volume multiplier with measured data
 - `analyze_pool_volume.py`: read-only; measured pool volume from `data/pool_snapshots.csv` vs Bybit SOLUSDC (public candles fetched on the fly, `data/sol_usdc_data.csv` untouched); prints per-interval table and the pool/Bybit ratio. Run it at each checkpoint
 - `weights/*.pth`, `weights/runs/`, `data/*.csv`: artifacts, see Safety. `performance_history.csv` (executor output, read by the notebook) and `backtest_results.csv` (backtest output) are git-ignored.
