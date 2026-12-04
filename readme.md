@@ -11,6 +11,7 @@ ml/        model, dataset, pre-training, fine-tuning, backtest, ZeroMQ server, d
 tests/     integrity tests (test_feature_parity.py) and a manual ZeroMQ client (test_client.py)
 collect_pool_snapshots.py, analyze_pool_volume.py   on-chain pool data tools
 launchd/   template for hourly snapshot collection on macOS
+systemd/   service + timer templates for hourly snapshot collection on Linux
 data/, weights/, logs/   generated, git-ignored
 ```
 
@@ -53,7 +54,7 @@ python collect_pool_snapshots.py      # one read-only snapshot -> data/pool_snap
 python analyze_pool_volume.py         # measured pool volume vs Bybit volume
 ```
 
-To collect hourly on macOS, copy `launchd/orca_pool_snapshots.plist.example`, replace the placeholder paths, and load it with `launchctl`. Public RPC endpoints are used by default (override with `ORCA_SNAPSHOT_RPC`).
+To collect hourly on macOS, copy `launchd/orca_pool_snapshots.plist.example`, replace the placeholder paths, and load it with `launchctl`. On Linux, fill in the two `systemd/*.example` files and install them as described in the service template's header. Public RPC endpoints are used by default (override with `ORCA_SNAPSHOT_RPC`).
 
 ## ZeroMQ protocol
 

@@ -10,7 +10,7 @@ Per snapshot we store raw on-chain values (so nothing is lost) and a liquidity p
 Later analysis: the delta of fee_growth_global between two snapshots gives the fees per unit liquidity earned in
 between, hence volume = fees / fee_rate (see analysis notes in CLAUDE.md).
 
-Usage: python collect_pool_snapshots.py            # one snapshot (run hourly by launchd)
+Usage: python collect_pool_snapshots.py            # one snapshot (run hourly by launchd on macOS or a systemd timer on Linux)
 Env:   ORCA_POOL_ADDRESS, ORCA_SNAPSHOT_RPC (comma-separated RPC urls)
 """
 import base64
@@ -38,6 +38,7 @@ TICK_BYTES = 113
 DEC_A, DEC_B = 9, 6
 L_SCALE = 10 ** ((DEC_A + DEC_B) / 2)  # raw liquidity -> human sqrt units
 PROFILE_OFFSETS = [-200, -100, -50, -25, 0, 25, 50, 100, 200]  # ticks from the current tick
+RETRY_DELAYS_S = [30, 60, 120, 240]  # pauses between whole-snapshot retries (network/DNS outages)
 
 FIELDS = [
     "ts_utc", "slot", "tick_spacing", "fee_rate", "protocol_fee_rate", "tick", "price",
@@ -192,11 +193,19 @@ def snapshot() -> dict:
 
 
 def main() -> int:
-    try:
-        row = snapshot()
-    except Exception as e:  # noqa: BLE001
-        print(f"[{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}] snapshot failed: {type(e).__name__}: {e}", file=sys.stderr)
-        return 1
+    # Retry the whole snapshot (all RPC reads together) on DNS/network/RPC failures; total wait stays well
+    # under the 1 h schedule. Whole-snapshot retry keeps the row consistent (pool, vaults and ticks from one try).
+    for attempt, delay in enumerate([*RETRY_DELAYS_S, None], start=1):
+        try:
+            row = snapshot()
+            break
+        except Exception as e:  # noqa: BLE001
+            ts = f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}"
+            if delay is None:
+                print(f"[{ts}] snapshot failed (attempt {attempt}, giving up): {type(e).__name__}: {e}", file=sys.stderr)
+                return 1
+            print(f"[{ts}] snapshot failed (attempt {attempt}, retry in {delay}s): {type(e).__name__}: {e}", file=sys.stderr)
+            time.sleep(delay)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     new = not os.path.exists(OUT)
     with open(OUT, "a", newline="") as f:

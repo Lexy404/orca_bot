@@ -1,0 +1,18 @@
+# One read-only snapshot of the Orca SOL/USDC pool, appended to data/pool_snapshots.csv.
+# Replace USER and /ABSOLUTE/PATH/TO/orca_bot, then:
+#   sudo cp orca-pool-snapshots.service orca-pool-snapshots.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now orca-pool-snapshots.timer
+[Unit]
+Description=Orca pool snapshot (read-only)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=USER
+WorkingDirectory=/ABSOLUTE/PATH/TO/orca_bot
+ExecStart=/ABSOLUTE/PATH/TO/orca_bot/.venv/bin/python /ABSOLUTE/PATH/TO/orca_bot/collect_pool_snapshots.py
+StandardOutput=append:/ABSOLUTE/PATH/TO/orca_bot/logs/pool_snapshots.log
+StandardError=append:/ABSOLUTE/PATH/TO/orca_bot/logs/pool_snapshots.err.log
+# retries inside the script wait up to ~8 min; kill a hung run well before the next hour
+TimeoutStartSec=20min

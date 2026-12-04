@@ -1,0 +1,12 @@
+# Hourly at minute 36 (same grid as the earlier macOS rows). Persistent=true runs a missed
+# snapshot right after boot if the machine was off at the scheduled time.
+[Unit]
+Description=Hourly Orca pool snapshot
+
+[Timer]
+OnCalendar=*-*-* *:36:00
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
