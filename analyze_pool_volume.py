@@ -25,12 +25,12 @@ Q64 = 2 ** 64
 MAX_GAP_MIN = 90  # intervals longer than this are skipped (missed snapshots)
 
 
-def pool_volume(snap: pd.DataFrame) -> pd.DataFrame:
+def pool_volume(snap: pd.DataFrame, max_gap_min: float = MAX_GAP_MIN) -> pd.DataFrame:
     rows = []
     for i in range(1, len(snap)):
         a, b = snap.iloc[i - 1], snap.iloc[i]
         dt_min = (b.ts_utc - a.ts_utc).total_seconds() / 60
-        if dt_min > MAX_GAP_MIN:
+        if dt_min > max_gap_min:
             print(f"skip gap {a.ts_utc} -> {b.ts_utc} ({dt_min:.0f} min)", file=sys.stderr)
             continue
         liq = (a.liquidity_raw + b.liquidity_raw) / 2

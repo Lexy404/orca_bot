@@ -39,11 +39,16 @@ def epoch(ts: pd.Series) -> np.ndarray:
 
 
 def measured_hours(snap: pd.DataFrame):
-    """Pool volume (USD) and mean active liquidity (human units) per full UTC hour, interpolated from snapshots."""
-    iv = apv.pool_volume(snap)
-    t_end = epoch(iv["end"])
+    """Pool volume (USD), mean active liquidity (human units) and a validity flag per full UTC hour.
+
+    Cumulative volume is interpolated onto hour boundaries. Hours that overlap a snapshot interval longer than
+    apv.MAX_GAP_MIN (missed snapshots) are flagged invalid: the total volume of such an interval is known, its hourly
+    split is not.
+    """
+    iv = apv.pool_volume(snap, max_gap_min=float("inf"))  # keep long intervals so the cumulative volume stays exact
+    t_start, t_end = epoch(iv["start"]), epoch(iv["end"])
     cum = np.concatenate([[0.0], np.cumsum(iv["pool_usd"].to_numpy())])
-    t_all = np.concatenate([[epoch(iv["start"])[0]], t_end])
+    t_all = np.concatenate([[t_start[0]], t_end])
     t_snap = epoch(snap["ts_utc"])
     l_snap = snap["liquidity_raw"].to_numpy() / SQRT_DECIMALS
     first = int(np.ceil(t_all[0] / 3600) * 3600)
@@ -53,11 +58,14 @@ def measured_hours(snap: pd.DataFrame):
     vol = np.diff(cum_b)
     mid = bounds[:-1] + 1800
     liq = np.interp(mid, t_snap, l_snap)
-    return bounds[:-1], vol, liq
+    long_iv = (t_end - t_start) > apv.MAX_GAP_MIN * 60
+    valid = np.array([not (long_iv & (t_start < b + 3600) & (t_end > b)).any() for b in bounds[:-1]])
+    return bounds[:-1], vol, liq, valid
 
 
-def run_strategy(rows, use_regimes, measured):
-    """Backtest-identical hour loop. measured: True -> pool volume/L from snapshots, else Bybit x multiplier / fixed L."""
+def run_strategy(rows, use_regimes, measured, flat_fee_pct=None):
+    """Backtest-identical hour loop. measured: True -> pool volume/L from snapshots, else Bybit x multiplier / fixed L.
+    flat_fee_pct: if set, fees of an active hour = this % of the capital at entry (overrides the volume-based fee)."""
     capital, held_sol, prev_active = BASE_CAPITAL_USD, 0.0, False
     out = []
     for r in rows:
@@ -93,6 +101,8 @@ def run_strategy(rows, use_regimes, measured):
             vol = r["pool_vol"] if measured else r["bybit_vol"] * r["assumed_mult"]
             liq = r["pool_L"] if measured else POOL_ACTIVE_LIQUIDITY
             x1, y1, v1, hodl, il, fee = evaluate_clm_hour(r["n_close"], pa, pb, l, x0, y0, vol, r["n_high"], r["n_low"], liq)
+            if flat_fee_pct is not None:
+                fee = capital * flat_fee_pct / 100.0
             inv = hodl - capital  # price-move PnL of the tokens held at entry (x0*p1 + y0 - capital)
             capital, held_sol, prev_active = v1 + fee, x1, True
         out.append(dict(time=r["time"], regime=regime, status=status, fee=fee, il=il, inv=inv, cost=cost,
@@ -112,23 +122,18 @@ def summarize(name, d):
           f"| per active h: fee {per(d.fee.sum()):+.4f}% IL {per(d.il.sum()):+.4f}% cost {per(-d.cost.sum()):+.4f}%")
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default=None, help="default: weights/orca_transformer.pth")
-    ap.add_argument("--since", default="2026-11-14 23:00", help="UTC; skips manual install-time snapshots")
-    ap.add_argument("--assumed-multiplier", type=float, default=3.5, help="old-backtest assumption for the comparison row")
-    ap.add_argument("--out", default=None, help="optional CSV with per-hour decisions of the model strategy")
-    args = ap.parse_args()
-
-    device = torch.device("mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"))
-    weights = args.weights or os.path.join(ROOT, "weights", "orca_transformer.pth")
-    model = OrcaCryptoTransformer(num_features=NUM_FEATURES, seq_len=SEQ_LEN).to(device)
-    model.load_state_dict(torch.load(weights, map_location=device))
-    model.eval()
-
+def load_snapshots(since, until=None):
     snap = pd.read_csv(os.path.join(ROOT, "data", "pool_snapshots.csv"), parse_dates=["ts_utc"])
-    snap = snap[snap.ts_utc >= pd.Timestamp(args.since)].reset_index(drop=True)
-    h_start, pool_vol, pool_L = measured_hours(snap)
+    snap = snap[snap.ts_utc >= pd.Timestamp(since)]
+    if until:
+        snap = snap[snap.ts_utc <= pd.Timestamp(until)]
+    return snap.reset_index(drop=True)
+
+
+def build_rows(model, device, snap, assumed_mult=3.5):
+    """One dict per valid decision hour: model output, next-candle outcome, measured pool volume / liquidity and
+    causal price signals (ret3, ret6, dd24 = close vs the 24 h high) for rule-based overlays. Returns (rows, candles)."""
+    h_start, pool_vol, pool_L, h_valid = measured_hours(snap)
     t0, t1 = pd.to_datetime(h_start[0], unit="s"), pd.to_datetime(h_start[-1] + 3600, unit="s")
 
     cand = apv.fetch_bybit(t0 - pd.Timedelta(hours=MIN_LIVE_CANDLES + 5), t1 + pd.Timedelta(hours=1))
@@ -137,7 +142,9 @@ def main():
     by_time = {int(t): i for i, t in enumerate(cand.time)}
 
     rows = []
-    for T, pv, pl in zip(h_start, pool_vol, pool_L):
+    for T, pv, pl, ok in zip(h_start, pool_vol, pool_L, h_valid):
+        if not ok:
+            continue  # hour inside a snapshot gap: hourly volume unknown
         i_last, i_next = by_time.get(int(T) - 3600), by_time.get(int(T))
         if i_last is None or i_next is None or i_last + 1 < MIN_LIVE_CANDLES:
             continue
@@ -151,9 +158,32 @@ def main():
                       torch.tensor(hours, dtype=torch.long).unsqueeze(0).to(device),
                       torch.tensor(days, dtype=torch.long).unsqueeze(0).to(device))[0].cpu().numpy()
         nx = cand.iloc[i_next]
+        c = cand.c.to_numpy()
         rows.append(dict(time=pd.to_datetime(T, unit="s"), price=base_price, hi=float(p[0]), lo=float(p[1]),
                          trend=float(p[2]), n_high=nx.h, n_low=nx.l, n_close=nx.c, bybit_vol=nx.vol * nx.c,
-                         pool_vol=float(pv), pool_L=float(pl), assumed_mult=args.assumed_multiplier))
+                         pool_vol=float(pv), pool_L=float(pl), assumed_mult=assumed_mult,
+                         ret3=c[i_last] / c[i_last - 3] - 1, ret6=c[i_last] / c[i_last - 6] - 1,
+                         dd24=c[i_last] / cand.h.to_numpy()[i_last - 24:i_last + 1].max() - 1))
+    return rows, cand
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--weights", default=None, help="default: weights/orca_transformer.pth")
+    ap.add_argument("--since", default="2026-11-14 23:00", help="UTC; skips manual install-time snapshots")
+    ap.add_argument("--until", default=None, help="UTC upper bound for snapshots, e.g. '2026-11-19 14:40'")
+    ap.add_argument("--assumed-multiplier", type=float, default=3.5, help="old-backtest assumption for the comparison row")
+    ap.add_argument("--out", default=None, help="optional CSV with per-hour decisions of the model strategy")
+    args = ap.parse_args()
+
+    device = torch.device("mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"))
+    weights = args.weights or os.path.join(ROOT, "weights", "orca_transformer.pth")
+    model = OrcaCryptoTransformer(num_features=NUM_FEATURES, seq_len=SEQ_LEN).to(device)
+    model.load_state_dict(torch.load(weights, map_location=device))
+    model.eval()
+
+    snap = load_snapshots(args.since, args.until)
+    rows, _ = build_rows(model, device, snap, args.assumed_multiplier)
     if not rows:
         sys.exit("no decision hours: not enough candles or snapshots")
 
