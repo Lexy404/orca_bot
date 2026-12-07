@@ -1,0 +1,10 @@
+# Daily at 00:50 UTC: includes the 00:36 snapshot that closes the UTC day; away from the :36 run. Persistent=true catches up after downtime.
+[Unit]
+Description=Daily push of pool snapshots to the private data repo
+
+[Timer]
+OnCalendar=*-*-* 00:50:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -10,8 +10,9 @@ Research code for managing concentrated liquidity on the **Orca Whirlpools SOL/U
 ml/        model, dataset, pre-training, fine-tuning, backtest, ZeroMQ server, data download
 tests/     integrity tests (test_feature_parity.py) and a manual ZeroMQ client (test_client.py)
 collect_pool_snapshots.py, analyze_pool_volume.py   on-chain pool data tools
+push_data.sh   daily push of the snapshot CSV to a separate private data repo
 launchd/   template for hourly snapshot collection on macOS
-systemd/   service + timer templates for hourly snapshot collection on Linux
+systemd/   service + timer templates for hourly snapshot collection and the daily data push on Linux
 data/, weights/, logs/   generated, git-ignored
 ```
 

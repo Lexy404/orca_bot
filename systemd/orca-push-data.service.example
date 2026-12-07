@@ -1,0 +1,18 @@
+# Daily push of data/pool_snapshots.csv into a separate PRIVATE data repo (push_data.sh).
+# Prerequisites: a clone of the data repo at ~/orca_bot_data whose origin uses an SSH host alias with a
+# deploy key that can write only to that repo. Replace USER and /ABSOLUTE/PATH/TO/orca_bot, then:
+#   sudo cp orca-push-data.service orca-push-data.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now orca-push-data.timer
+[Unit]
+Description=Push pool snapshots to the private data repo
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=USER
+WorkingDirectory=/ABSOLUTE/PATH/TO/orca_bot
+ExecStart=/ABSOLUTE/PATH/TO/orca_bot/push_data.sh
+StandardOutput=append:/ABSOLUTE/PATH/TO/orca_bot/logs/push_data.log
+StandardError=append:/ABSOLUTE/PATH/TO/orca_bot/logs/push_data.err.log
+TimeoutStartSec=20min
