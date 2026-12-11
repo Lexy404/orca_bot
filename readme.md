@@ -80,6 +80,15 @@ The server binds `tcp://127.0.0.1:5555` (override with `ORCA_ZMQ_HOST`). It need
 - The pool/Bybit volume ratio is **not stable**: about 3.9x over 7 days, 5.6x over 30 days, but roughly 25-30x in the most recent day. A fixed volume multiplier is therefore a weak model, and the backtest's absolute profit is only indicative.
 - Loss-parameter variants barely change backtest results; a symmetric trend quantile collapses the trend head so cash/skew regimes never trigger.
 
+### High volume alone does not make LP profitable
+
+SOL/USDC is the most traded SOL pool (about $65-135M/day), yet liquidity providing there roughly breaks even before costs: what matters is fees per unit of liquidity compared with the loss from volatility, not volume.
+
+- Fee income per unit of liquidity is roughly (volume / liquidity) x fee rate. Volume is shared among all providers, so a deep pool earns little per dollar.
+- The loss to arbitrageurs (LVR) grows with the square of volatility; for a full-range position it is about sigma^2 / 8 per day. SOL moves about 4.6% a day, which gives about 0.27%/day, almost exactly the measured fee yield of about 0.26%/day per dollar of TVL.
+- Measured over 393 hourly decisions with fees from on-chain data: fees about 0.092% per active hour against IL about 0.10% and costs about 0.0115%, so the strategy loses money with hourly re-entry. Re-ranging only on exit and wider ranges cut costs, but fees + IL + costs stayed negative in the exploratory runs (one period, many variants tried).
+- Practical screening rule used here: rank pools by (30-day fees per unit of TVL) / (sigma^2 / 8). This is crude (TVL includes idle liquidity, no trading costs) and is used only to choose which extra pools to record.
+
 ## Roadmap
 
 - Replace the volume multiplier by measured volume / active liquidity (needs weeks of snapshots).
